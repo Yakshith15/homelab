@@ -13,3 +13,5 @@ spec:
       useAnnotations: true
     - namePattern: mylife
       useAnnotations: true
+    - namePattern: ours
+      useAnnotations: true

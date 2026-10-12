@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ours
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # The shared copy of mylife (http://homelab/ours/): same image and repo as
+    # the private one, its own manifests (k8s/ours), namespace, data and password.
+    argocd-image-updater.argoproj.io/image-list: ours=ghcr.io/yakshith15/mylife:latest
+    argocd-image-updater.argoproj.io/ours.update-strategy: digest
+    # The GHCR package is private (the repo is) — without this every
+    # tag/digest poll 401s silently and the app just never updates.
+    argocd-image-updater.argoproj.io/ours.pull-secret: pullsecret:ours/ghcr-pull-secret
+    # Plain `git` reuses the repository credentials Argo CD already has for
+    # this repo, same as blog — one credential to keep alive, not two.
+    argocd-image-updater.argoproj.io/write-back-method: git
+    argocd-image-updater.argoproj.io/git-branch: main
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Yakshith15/mylife.git
+    targetRevision: main
+    path: k8s/ours
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ours
+  syncPolicy:
+    automated:
+      # Never prune: the ours-data folder holds every memory, photo and video,
+      # and there is no other copy. A bad git rm must not be able to delete it.
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # Without this a sync (e.g. an Image Updater write-back) re-applies
+      # replicas from git and undoes a manual scale-to-0.
+      - RespectIgnoreDifferences=true
+    # Don't fight us when we manually scale to 0 to save resources.
+    # Argo will skip the replicas field when comparing/syncing.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
