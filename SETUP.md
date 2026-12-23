@@ -342,6 +342,35 @@ sudo systemctl restart k3s              # restart the server process (pods keep 
 sudo systemctl stop k3s                 # stop the server process
 ```
 
+### How multi-node networking works (read before adding a node)
+
+Concepts behind the join steps below. Nothing here is applied yet: the homelab still registers its Wi-Fi IP.
+
+**Why Tailscale.** Each device on the tailnet gets a `100.x` address that reaches it from any network. A Wi-Fi address like `192.168.1.49` only means something on the LAN it belongs to: elsewhere it leads nowhere, and even on the home Wi-Fi devices can't reach each other (§6). So a node in another place joins with `K3S_URL=https://100.109.54.25:6443`, and needs Tailscale installed to have a `100.x` address of its own.
+
+**Two kinds of cluster traffic.**
+1. *Node → server (control):* the agent talks to the API on `:6443`. A Tailscale `K3S_URL` is enough for this, and the node shows `Ready`.
+2. *Pod ↔ pod (data):* pods have `10.42.x.x` IPs that only the cluster knows. Flannel wraps each pod packet in an outer packet addressed to the **destination node's registered IP**, sends it, and the other node unwraps it. No DNS is involved: each node advertises one IP when it joins, and the others use exactly that IP.
+
+By default a node registers the IP of its main network card, which is its Wi-Fi. Then the outer packet goes to a LAN address the sender can't reach: the node is `Ready` but its pods time out. This is what happened with the Mac agent in October.
+
+**The fix, on every node, the server included:**
+- `node-ip: <its 100.x>`: "other nodes reach me here".
+- `flannel-iface: tailscale0`: send flannel's packets out through Tailscale's virtual network card, not the Wi-Fi card.
+
+`node-ip` only controls traffic **to** that node. With it set on only one side, traffic works in one direction and is lost in the other, which is harder to debug than a total failure. So the server change (section B of the WSL plan below) comes first. Check afterwards with `kubectl get nodes -o wide`: every INTERNAL-IP should be a `100.x`.
+
+**Temporary nodes (iximiuz Labs VMs, anything you don't own) vs permanent ones:**
+
+| | Temporary | Permanent (e.g. the old laptop) |
+|---|---|---|
+| Tailscale key | **Ephemeral**: the device is removed automatically once offline, so dead VMs don't pile up as ghost devices or name collisions | Normal key, **key expiry disabled** |
+| Tag + ACL | `tag:k3s-temp`, allowed only the cluster ports on the homelab (TCP 6443, TCP 10250, UDP 8472). Root on someone else's host must not reach the Mac, the phone or SSH | `tag:k3s` |
+| k3s join token | Bootstrap token with a TTL (`sudo k3s token create --ttl 4h`, untested here). **Never** the server's `node-token`, which is close to cluster admin | Long-lived agent token |
+| Taint | `temporary=true:NoSchedule`. A node can read the secrets of every pod scheduled on it. Only pods with a matching **toleration** go there, since a taint alone puts nothing on the node | None, once stateful apps are pinned to the homelab |
+
+**Cleanup is on the homelab, not the VM.** Destroying the VM removes everything installed on it, the ephemeral key drops the Tailscale device, and the bootstrap token expires on its own. What stays behind is a `NotReady` node and its password secret. Before destroying the VM: `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`, `kubectl delete node <node>`, `kubectl -n kube-system delete secret <node>.node-password.k3s`.
+
 ### Adding a node (tested 2026-10-08)
 A second node joins with the server URL and the token from `/var/lib/rancher/k3s/server/node-token`. A throwaway agent in Docker on the Mac worked:
 ```bash
