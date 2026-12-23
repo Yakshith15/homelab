@@ -599,6 +599,25 @@ Polls GHCR for new image digests and writes them back to git, so Argo's normal s
 
 Everything else (annotations, strategies, PAT rotation, gotchas) is in [`ARGO.md`](ARGO.md) §10.
 
+## 11.6. The phone as an ARM side-server (plan, NOT set up)
+
+An old Samsung Galaxy S20 FE as an always-on machine on the tailnet. It runs **outside** the cluster: cluster apps can use it, but Argo doesn't manage it, so its setup lives only in this section.
+
+**Why not a k3s node.** k3s needs a full Linux system (root, cgroups, VXLAN). Stock Android and Termux don't provide one. The only route is to replace Android with postmarketOS. That needs an unlockable bootloader (model `SM-G780F`/`SM-G781B` maybe; US carrier units usually not) and a working port for the device's codename (`r8s` Exynos / `r8q` Snapdragon). Even then it would be arm64, and our own GHCR images are amd64-only. Not worth it while the old laptop is available as a worker.
+
+**Base setup**
+1. Tailscale Android app, logged in to the tailnet; disable key expiry for the device. Its `100.x` address is how the homelab and its pods reach it (pod egress leaves through the homelab's `tailscale0`).
+2. Termux **from F-Droid** (the Play Store build is outdated), plus Termux:Boot so services start again after a reboot.
+3. Keep it alive: battery optimisation off for Termux and Tailscale, both removed from Samsung's "sleeping apps", and `termux-wake-lock` in the boot script.
+4. Battery: *Settings → Battery → Protect battery* (charge limit 85%). A phone on the charger 24/7 otherwise risks swelling.
+
+**Postgres / Redis** (`pkg install postgresql redis`): native arm64 builds. Bind to the Tailscale address, or to all addresses with a password set, never open without one. Data sits on the phone's flash with no backup, so this is for side projects and caches until the backup item in §17 covers the phone too.
+
+**Camera as CCTV**
+- Phone: an IP-camera app (e.g. IP Webcam) serves an RTSP/MJPEG stream, reachable over Tailscale.
+- Homelab: something records it to `/mnt/d` and serves playback at `http://homelab/...`. Start light, with go2rtc or MediaMTX, which record without detecting. Frigate adds person/object detection and event-only recording, but is CPU-heavy on this 8 GB laptop with no accelerator.
+- Run one heavy job on the phone at a time: camera, Termux services and streaming together make it hot.
+
 ---
 
 ## 12. Power settings (always-on server mode)
@@ -761,6 +780,7 @@ kubectl -n argocd get app                                 # all Synced
 - [ ] **Vault CORS** — `VAULT_CORS_ORIGINS` in `k8s/vault/02-configmap.yaml` still names the old WSL IP. Harmless while the frontend calls the API same-origin; clean up when next touching vault.
 - [ ] **More services**: Homepage (dashboard at `/`), Gitea, Uptime Kuma, *arr stack.
 - [ ] **Jellyfin HW transcoding** — possible on bare metal now.
+- [ ] **Phone as an ARM side-server** — S20 FE with Termux (Postgres/Redis) and as a CCTV camera recorded on the homelab (§11.6).
 
 Done: Tailscale mesh, k3s, Vault, Headlamp, MinIO, Jellyfin, Argo CD + App-of-Apps, Image Updater, blog, neo, mylife, friendly hostname, move from WSL2 to bare-metal Ubuntu (2026-10-08).
 
