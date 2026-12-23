@@ -369,6 +369,24 @@ By default a node registers the IP of its main network card, which is its Wi-Fi.
 | k3s join token | Bootstrap token with a TTL (`sudo k3s token create --ttl 4h`, untested here). **Never** the server's `node-token`, which is close to cluster admin | Long-lived agent token |
 | Taint | `temporary=true:NoSchedule`. A node can read the secrets of every pod scheduled on it. Only pods with a matching **toleration** go there, since a taint alone puts nothing on the node | None, once stateful apps are pinned to the homelab |
 
+**Scripts (untested end to end yet).** `scripts/node-join.sh` runs on the new machine: preflight checks (`/dev/net/tun`, VXLAN, arch), Tailscale, then the k3s agent with `node-ip`/`flannel-iface`/taint. `scripts/node-admin.sh` runs on the homelab: `token`, `nettest NODE`, `remove NODE`, `prune-stale`. On an iximiuz VM:
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Yakshith15/homelab/main/scripts/node-join.sh
+sudo bash node-join.sh                       # prompts for the Tailscale key and the k3s token
+# a permanent node:  sudo NODE_KIND=permanent bash node-join.sh
+```
+
+**Tailscale policy for `tag:k3s-temp`** (admin console → Access controls). Tagged devices aren't members, so the default "everyone → everything" rule must be narrowed to `autogroup:member` first, or the temp tag still reaches everything:
+```json
+"tagOwners": { "tag:k3s": ["autogroup:admin"], "tag:k3s-temp": ["autogroup:admin"] },
+"acls": [
+  { "action": "accept", "src": ["autogroup:member"], "dst": ["*:*"] },
+  { "action": "accept", "src": ["tag:k3s", "tag:k3s-temp"], "dst": ["100.109.54.25:6443,8472,10250"] },
+  { "action": "accept", "src": ["tag:k3s", "tag:k3s-temp"], "dst": ["tag:k3s:8472", "tag:k3s-temp:8472"] }
+]
+```
+6443 = API (agent → server), 10250 = kubelet (logs/exec, server → node), 8472 = flannel VXLAN between every pair of nodes (rules without `proto` cover UDP too). The homelab is logged in as you, so it's a member: the first rule already lets it reach every node. Nothing else on the tailnet is reachable from a tagged node.
+
 **Cleanup is on the homelab, not the VM.** Destroying the VM removes everything installed on it, the ephemeral key drops the Tailscale device, and the bootstrap token expires on its own. What stays behind is a `NotReady` node and its password secret. Before destroying the VM: `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`, `kubectl delete node <node>`, `kubectl -n kube-system delete secret <node>.node-password.k3s`.
 
 ### Adding a node (tested 2026-10-08)
